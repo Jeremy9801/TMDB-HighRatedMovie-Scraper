@@ -14,12 +14,14 @@ logger = logging.getLogger(__name__)
 
 # 常量配置
 TMDB_BASE_URL = "https://www.themoviedb.org/"
-TMDB_TOP_URL = "https://www.themoviedb.org/movie/top-rated"
+TMDB_TOP_URL_1 = "https://www.themoviedb.org/movie/top-rated"
+TMDB_TOP_URL_2 = "https://www.themoviedb.org/discover/movie/items"
 CSV_FILENAME = "movies.csv"
 CSV_FIELDNAMES = ["电影名称", "年份", "上映时间", "类型", "时长", "评分", "语言", "导演", "作者", "演员", "标语", "简介"]
 REQUEST_TIMEOUT = 60
 REQUEST_DELAY = 1  # 请求间隔(秒),避免对服务器造成压力
 MAX_WORKERS = 5  # 并发线程数
+MAX_PAGE = 5 # 获取的总页数
 
 # 请求头
 HEADERS = {
@@ -68,9 +70,9 @@ def get_movie_info(url):
         # 使用辅助函数安全提取数据
         movie_name = safe_extract_text(movie_doc, "//*[@id='original_header']/div[2]/section/div[1]/h2/a/text()")
         movie_year = safe_extract_text(movie_doc, "//*[@id='original_header']/div[2]/section/div[1]/h2/span/text()")
-        movie_date = safe_extract_text(movie_doc, "//*[@id='original_header']/div[2]/section/div[1]/div/span[2]/text()")
-        movie_tags = safe_extract_texts(movie_doc, "//*[@id='original_header']/div[2]/section/div[1]/div/span[3]/a/text()")
-        movie_cost_time = safe_extract_text(movie_doc, "//*[@id='original_header']/div[2]/section/div[1]/div/span[4]/text()")
+        movie_date = safe_extract_text(movie_doc, "//*[@id='original_header']/div[2]/section/div[1]/div/span[@class='release']/text()")
+        movie_tags = safe_extract_texts(movie_doc, "//*[@id='original_header']/div[2]/section/div[1]/div/span[@class='genres']/a/text()")
+        movie_cost_time = safe_extract_text(movie_doc, "//*[@id='original_header']/div[2]/section/div[1]/div/span[@class='runtime']/text()")
         movie_score = safe_extract_text(movie_doc, "//*[@id='consensus_pill']/div/div[1]/div/div/@data-percent")
         movie_language = safe_extract_text(movie_doc, "//*[@id='media_v4']/div/div/div[2]/div/section/div[1]/div/section[1]/p[3]/text()")
         movie_director = safe_extract_text(movie_doc, "//*[@id='original_header']/div[2]/section/div[3]/ol/li[1]/p[1]/a/text()")
@@ -111,24 +113,29 @@ def get_movie_info(url):
 # 获取高分电影列表
 def get_movie_list():
     """获取高分电影列表的URL"""
+    all_movies_urls = []
     try:
         # 1.发送请求,获取高分电影的数据
         logger.info("正在获取高分电影列表...")
-        response = session.get(TMDB_TOP_URL, timeout=REQUEST_TIMEOUT)
-        response.raise_for_status()
+        for page_num in range(1, MAX_PAGE + 1):
+            if page_num == 1:
+                response = session.get(TMDB_TOP_URL_1, timeout=REQUEST_TIMEOUT)
+            else:
+                response = session.post(TMDB_TOP_URL_2,f"air_date.gte=&air_date.lte=&certification=&certification_country=CN&debug=&first_air_date.gte=&first_air_date.lte=&include_adult=false&include_softcore=false&latest_ceremony.gte=&latest_ceremony.lte=&page={page_num}&primary_release_date.gte=&primary_release_date.lte=&region=&release_date.gte=&release_date.lte=2026-10-13&show_me=everything&sort_by=vote_average.desc&vote_average.gte=0&vote_average.lte=10&vote_count.gte=300&watch_region=CN&with_genres=&with_keywords=&with_networks=&with_origin_country=&with_original_language=&with_watch_monetization_types=&with_watch_providers=&with_release_type=&with_runtime.gte=0&with_runtime.lte=400",
+                                        timeout=REQUEST_TIMEOUT)
+        # response = session.get(TMDB_TOP_URL_1, timeout=REQUEST_TIMEOUT)
+            response.raise_for_status()
         
-        # 2.解析数据,获取电影列表
-        document = html.fromstring(response.text)
-        movie_list = document.xpath("//*[@id='page_1']/*/div[@class='media-list-results contents']/div")
+            # 2.解析数据,获取电影列表
+            document = html.fromstring(response.text)
+            movie_list = document.xpath(f"//*[@id='page_{page_num}']/*/div[@class='media-list-results contents']/div")
 
-        # 3.遍历电影列表,获取电影详情URL
-        all_movies_urls = []
-        for movie in movie_list:
-            movie_urls = movie.xpath(".//a/@href")
-            if movie_urls:
-                movie_url = TMDB_BASE_URL + movie_urls[0]
-                all_movies_urls.append(movie_url)
-        
+            # 3.遍历电影列表,获取电影详情URL
+            for movie in movie_list:
+                movie_urls = movie.xpath(".//a/@href")
+                if movie_urls:
+                    movie_url = TMDB_BASE_URL + movie_urls[0]
+                    all_movies_urls.append(movie_url)
         logger.info(f"找到 {len(all_movies_urls)} 部电影")
         return all_movies_urls
     
