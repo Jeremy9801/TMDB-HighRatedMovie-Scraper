@@ -4,6 +4,7 @@ import time
 import logging
 from lxml import html
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import re
 
 # 配置日志
 logging.basicConfig(
@@ -33,6 +34,12 @@ HEADERS = {
 session = requests.Session()
 session.headers.update(HEADERS)
 
+# 预编译正则表达式,提高性能
+RE_HOUR = re.compile(r"(\d+)h")
+RE_MINUTE = re.compile(r"(\d+)m")
+RE_DATE = re.compile(r'\d{4}-\d{2}-\d{2}')
+RE_YEAR_PARENS = re.compile(r'[()]')
+
 def safe_extract_text(doc, xpath_expr):
     """安全提取文本内容,避免索引越界"""
     try:
@@ -53,6 +60,33 @@ def safe_extract_texts(doc, xpath_expr):
     except Exception as e:
         logger.warning(f"提取数据失败: {xpath_expr}, 错误: {e}")
         return []
+
+
+# 获取电影时长,转换为分钟数
+def get_movie_cost_time(movie_cost_time):
+    """将时长字符串(如'2h 15m')转换为分钟数"""
+    if not movie_cost_time:
+        return 0
+    h_res = RE_HOUR.search(movie_cost_time)
+    m_res = RE_MINUTE.search(movie_cost_time)
+    h = int(h_res.group(1)) if h_res else 0
+    m = int(m_res.group(1)) if m_res else 0
+    return h * 60 + m
+
+
+def clean_year(year_str):
+    """清理年份字符串,去除括号"""
+    if not year_str:
+        return ''
+    return RE_YEAR_PARENS.sub('', year_str).strip()
+
+
+def extract_date(date_str):
+    """从日期字符串中提取标准日期格式(YYYY-MM-DD)"""
+    if not date_str:
+        return ''
+    match = RE_DATE.search(date_str)
+    return match.group() if match else ''
 
 
 # 获取电影详情
@@ -87,10 +121,10 @@ def get_movie_info(url):
 
         movie_info = {
             "电影名称": movie_name,
-            "年份": movie_year,
-            "上映时间": movie_date,
+            "年份": clean_year(movie_year),
+            "上映时间": extract_date(movie_date),
             "类型": ",".join(movie_tags) if movie_tags else '',
-            "时长": movie_cost_time,
+            "时长": get_movie_cost_time(movie_cost_time),
             "评分": movie_score,
             "语言": movie_language,
             "导演": movie_director,
